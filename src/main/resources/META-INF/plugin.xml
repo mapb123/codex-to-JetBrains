@@ -1,0 +1,61 @@
+<idea-plugin>
+  <id>com.codex.idea</id>
+  <name>Codex for IDEA</name>
+  <vendor>codex-idea</vendor>
+  <version>1.0.0</version>
+  <description><![CDATA[
+    Integrate OpenAI Codex CLI into IntelliJ IDEA with native Chat UI and Diff review.
+    Requires Codex CLI installed: npm i -g @openai/codex
+  ]]></description>
+
+  <depends>com.intellij.modules.platform</depends>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <!-- Chat ToolWindow -->
+    <toolWindow id="Codex"
+                factoryClass="com.codex.idea.ui.CodexToolWindowFactory"
+                anchor="right"
+                icon="AllIcons.Actions.Lightning"/>
+
+    <!-- Settings -->
+    <applicationConfigurable
+        parentId="tools"
+        instance="com.codex.idea.settings.CodexSettingsConfigurable"
+        id="com.codex.idea.settings"
+        displayName="Codex"/>
+
+    <applicationService
+        serviceImplementation="com.codex.idea.settings.CodexSettings"/>
+
+    <projectService
+        serviceImplementation="com.codex.idea.service.CodexProcessManager"/>
+
+    <projectService
+        serviceImplementation="com.codex.idea.diff.FileChangeTracker"/>
+  </extensions>
+
+  <actions>
+    <group id="Codex.Menu" text="Codex" popup="true">
+      <add-to-group group-id="ToolsMenu" anchor="last"/>
+
+      <action id="Codex.Ask"
+              class="com.codex.idea.action.CodexAskAction"
+              text="Ask Codex"
+              description="Open Codex chat and ask a question">
+        <keyboard-shortcut keymap="$default" first-keystroke="alt C"/>
+      </action>
+
+      <action id="Codex.Explain"
+              class="com.codex.idea.action.CodexExplainAction"
+              text="Explain with Codex"
+              description="Explain selected code with Codex"/>
+    </group>
+
+    <!-- Editor popup menu -->
+    <action id="Codex.ExplainPopup"
+            class="com.codex.idea.action.CodexExplainAction"
+            text="Explain with Codex">
+      <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+    </action>
+  </actions>
+</idea-plugin>

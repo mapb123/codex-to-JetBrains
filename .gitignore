@@ -1,0 +1,14 @@
+.gradle/
+.gradle-user/
+.idea/
+.vscode/
+build/
+bin/
+out/
+
+*.iml
+*.ipr
+*.iws
+
+hs_err_pid*
+replay_pid*
