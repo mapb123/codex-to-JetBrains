@@ -1,11 +1,10 @@
 <idea-plugin>
   <id>com.codex.idea</id>
-  <name>Codex for IDEA</name>
+  <name>Codex for JetBrains</name>
   <vendor>codex-idea</vendor>
   <version>1.0.0</version>
   <description><![CDATA[
-    Integrate OpenAI Codex CLI into IntelliJ IDEA with native Chat UI and Diff review.
-    Requires Codex CLI installed: npm i -g @openai/codex
+    在 IntelliJ IDEA 中接入 Codex，自动优先复用 VS Code 扩展内置 Codex 和本机登录态，提供中文聊天界面与原生 Diff 审查。
   ]]></description>
 
   <depends>com.intellij.modules.platform</depends>
@@ -40,21 +39,21 @@
 
       <action id="Codex.Ask"
               class="com.codex.idea.action.CodexAskAction"
-              text="Ask Codex"
-              description="Open Codex chat and ask a question">
+              text="打开 Codex"
+              description="打开 Codex 聊天窗口">
         <keyboard-shortcut keymap="$default" first-keystroke="alt C"/>
       </action>
 
       <action id="Codex.Explain"
               class="com.codex.idea.action.CodexExplainAction"
-              text="Explain with Codex"
-              description="Explain selected code with Codex"/>
+              text="用 Codex 解释代码"
+              description="用 Codex 解释当前选中的代码"/>
     </group>
 
     <!-- Editor popup menu -->
     <action id="Codex.ExplainPopup"
             class="com.codex.idea.action.CodexExplainAction"
-            text="Explain with Codex">
+            text="用 Codex 解释代码">
       <add-to-group group-id="EditorPopupMenu" anchor="last"/>
     </action>
   </actions>

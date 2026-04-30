@@ -17,31 +17,37 @@ class CodexSettingsConfigurable : Configurable {
   private var mainPanel: JPanel? = null
   private val cliPathField = TextFieldWithBrowseButton()
   private val modelField = JComboBox<String>()
+  private val reasoningField = JComboBox<String>()
   private val timeoutField = JBTextField()
 
   override fun getDisplayName(): String = "Codex"
 
   override fun createComponent(): JComponent {
     modelField.isEditable = true
+    reasoningField.isEditable = false
 
     cliPathField.addBrowseFolderListener(
-      "Select Codex CLI",
-      "Choose the codex executable file",
+      "选择 Codex 可执行文件",
+      "选择 codex.exe 或 codex.cmd，留空时插件会自动探测",
       null,
       FileChooserDescriptorFactory.createSingleFileDescriptor()
     )
 
     mainPanel = FormBuilder.createFormBuilder()
       .addLabeledComponent(
-        JBLabel("Codex CLI path (empty = from PATH):"),
+        JBLabel("Codex CLI 路径（可选，留空时自动探测）："),
         cliPathField, 1, false
       )
       .addLabeledComponent(
-        JBLabel("Model (editable, empty = Codex default):"),
+        JBLabel("默认模型（可编辑，使用“自动”表示跟随 Codex 默认）："),
         modelField, 1, false
       )
       .addLabeledComponent(
-        JBLabel("Timeout (seconds):"),
+        JBLabel("推理模式："),
+        reasoningField, 1, false
+      )
+      .addLabeledComponent(
+        JBLabel("超时时间（秒）："),
         timeoutField, 1, false
       )
       .addComponentFillVertically(JPanel(), 0)
@@ -55,14 +61,16 @@ class CodexSettingsConfigurable : Configurable {
   override fun isModified(): Boolean {
     val settings = service<CodexSettings>()
     return cliPathField.text != settings.cliPath
-        || selectedModel() != settings.model
+        || CodexSettings.normalizeModelSelection(selectedModel()) != settings.model
+        || CodexSettings.normalizeReasoningSelection(selectedReasoning()) != settings.reasoningEffort
         || timeoutField.text != settings.timeoutSeconds.toString()
   }
 
   override fun apply() {
     val settings = service<CodexSettings>()
     settings.cliPath = cliPathField.text
-    settings.model = selectedModel()
+    settings.model = CodexSettings.normalizeModelSelection(selectedModel())
+    settings.reasoningEffort = CodexSettings.normalizeReasoningSelection(selectedReasoning())
     settings.timeoutSeconds = timeoutField.text.toIntOrNull() ?: 300
   }
 
@@ -71,7 +79,10 @@ class CodexSettingsConfigurable : Configurable {
     cliPathField.text = settings.cliPath
     modelField.removeAllItems()
     CodexSettings.modelOptions(settings.model).forEach(modelField::addItem)
-    modelField.selectedItem = settings.model
+    modelField.selectedItem = settings.model.ifBlank { CodexSettings.AUTO_MODEL_OPTION }
+    reasoningField.removeAllItems()
+    CodexSettings.reasoningOptions(settings.reasoningEffort).forEach(reasoningField::addItem)
+    reasoningField.selectedItem = CodexSettings.reasoningLabel(settings.reasoningEffort)
     timeoutField.text = settings.timeoutSeconds.toString()
   }
 
@@ -79,5 +90,9 @@ class CodexSettingsConfigurable : Configurable {
     val editorItem = modelField.editor.item?.toString()
     val selectedItem = modelField.selectedItem?.toString()
     return (editorItem ?: selectedItem).orEmpty().trim()
+  }
+
+  private fun selectedReasoning(): String {
+    return reasoningField.selectedItem?.toString().orEmpty().trim()
   }
 }

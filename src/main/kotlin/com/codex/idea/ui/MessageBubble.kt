@@ -102,11 +102,11 @@ class MessageBubble(private var message: ChatMessage) : JPanel(BorderLayout()) {
 
   private fun roleTitle(): String {
     return when {
-      message.type == MessageType.COMMAND -> "Terminal"
-      message.type == MessageType.FILE_CHANGE -> "Workspace"
-      message.type == MessageType.ERROR -> "Error"
-      message.type == MessageType.STATUS -> "Status"
-      message.role == Role.USER -> "You"
+      message.type == MessageType.COMMAND -> "终端"
+      message.type == MessageType.FILE_CHANGE -> "工作区"
+      message.type == MessageType.ERROR -> "错误"
+      message.type == MessageType.STATUS -> "状态"
+      message.role == Role.USER -> "你"
       message.role == Role.ASSISTANT -> "Codex"
       else -> "Codex"
     }

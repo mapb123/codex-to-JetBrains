@@ -38,11 +38,11 @@ object CodexDiffManager {
     val modifiedContent = contentFactory.create(project, diff.modifiedContent, fileType)
 
     val request = SimpleDiffRequest(
-      "Codex Changes: ${diff.relativePath}",
+      "Codex 改动：${diff.relativePath}",
       originalContent,
       modifiedContent,
-      "Original",
-      "Codex Modified"
+      "原始内容",
+      "Codex 修改后"
     )
 
     DiffManager.getInstance().showDiff(project, request)
@@ -57,11 +57,11 @@ object CodexDiffManager {
         .getFileTypeByFileName(diff.relativePath)
 
       SimpleDiffRequest(
-        "Codex: ${diff.relativePath}",
+        "Codex：${diff.relativePath}",
         contentFactory.create(project, diff.originalContent, fileType),
         contentFactory.create(project, diff.modifiedContent, fileType),
-        "Original",
-        "Codex Modified"
+        "原始内容",
+        "Codex 修改后"
       )
     }
 
@@ -86,23 +86,24 @@ object CodexDiffManager {
     project: Project,
     fileCount: Int,
     onAccept: () -> Unit,
-    onReject: () -> Unit
+    onReject: () -> Unit,
+    onReview: () -> Unit
   ) {
     ApplicationManager.getApplication().invokeLater {
       val result = Messages.showYesNoCancelDialog(
         project,
-        "Codex modified $fileCount file(s).\n\nDo you want to keep these changes?",
-        "Codex Changes",
-        "Accept All",
-        "Reject All",
-        "Review Diff",
+        "Codex 修改了 $fileCount 个文件。\n\n你想保留这些改动吗？",
+        "Codex 改动审查",
+        "保留全部",
+        "回退全部",
+        "查看 Diff",
         Messages.getQuestionIcon()
       )
 
       when (result) {
         Messages.YES -> onAccept()
         Messages.NO -> onReject()
-        // Cancel = Review Diff，由调用方处理
+        else -> onReview()
       }
     }
   }

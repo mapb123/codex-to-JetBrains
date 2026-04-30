@@ -18,9 +18,9 @@ class CodexExplainAction : AnAction() {
 
     // 获取文件名作为上下文
     val file = e.getData(CommonDataKeys.PSI_FILE)
-    val fileName = file?.name ?: "unknown"
+    val fileName = file?.name ?: "未知文件"
 
-    val prompt = "Explain this code from $fileName:\n```\n$selectedText\n```"
+    val prompt = "请解释 $fileName 中这段代码，说明它的作用、关键逻辑，以及可能存在的风险：\n```\n$selectedText\n```"
 
     // 激活 Codex ToolWindow 并发送提示词
     val toolWindow = ToolWindowManager.getInstance(project)

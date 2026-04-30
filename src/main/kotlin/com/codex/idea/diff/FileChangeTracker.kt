@@ -36,47 +36,84 @@ class FileChangeTracker(private val project: Project) {
     gitStashRef = null
 
     val basePath = project.basePath ?: return
-    val gitDir = File(basePath, ".git")
 
-    if (gitDir.exists()) {
-      // Git 项目：使用 git stash create 创建临时快照（不影响工作区）
+    if (isInsideGitRepo(basePath)) {
+      // Git 项目：使用 git stash create 创建临时快照引用
       try {
         val process = ProcessBuilder("git", "stash", "create")
           .directory(File(basePath))
-          .redirectErrorStream(true)
+          .redirectErrorStream(false) // 绝对不能混入 stderr，否则警告信息会污染 ref
           .start()
         val ref = process.inputStream.bufferedReader().readText().trim()
         process.waitFor()
         // 如果返回空，说明工作区干净，使用 HEAD
         gitStashRef = ref.ifBlank { "HEAD" }
         log.info("Git snapshot ref: $gitStashRef")
+        // Git 项目：只缓存未跟踪文件，避免全仓扫描
+        snapshotUntrackedFiles(basePath)
       } catch (e: Exception) {
-        log.warn("Git stash create failed, falling back to file snapshot", e)
+        log.warn("Git stash create failed", e)
         snapshotFiles(basePath)
       }
     } else {
-      // 非 Git 项目：直接缓存文件内容
+      // 非 Git 项目：直接缓存所有文件内容
       snapshotFiles(basePath)
     }
   }
 
-  // 非 Git 项目的文件快照
+  // 使用 git rev-parse 检测是否在 Git 仓库中（支持子模块和 .git 在上级目录的场景）
+  private fun isInsideGitRepo(basePath: String): Boolean {
+    return try {
+      val process = ProcessBuilder("git", "rev-parse", "--git-dir")
+        .directory(File(basePath))
+        .redirectErrorStream(true)
+        .start()
+      val exitCode = process.waitFor()
+      process.inputStream.close()
+      exitCode == 0
+    } catch (_: Exception) {
+      // git 命令不可用时，检查 .git 目录是否存在
+      File(basePath, ".git").exists()
+    }
+  }
+
+  // 完整文件快照
   private fun snapshotFiles(basePath: String) {
     File(basePath).walkTopDown()
-      .filter { it.isFile }
-      .filter { it.length() < 2_000_000 } // 跳过大文件
-      .filter { !it.path.contains(".idea") }
-      .filter { !it.path.contains(".git") }
-      .filter { !it.path.contains("node_modules") }
-      .filter { !it.path.contains("build") }
-      .forEach { file ->
-        try {
-          snapshots[file.absolutePath] = file.readText(Charsets.UTF_8)
-        } catch (_: Exception) {
-          // 跳过二进制文件等
-        }
-      }
+      .filter(::shouldSnapshot)
+      .forEach(::snapshotFile)
     log.info("Snapshotted ${snapshots.size} files")
+  }
+
+  // Git 项目中只缓存未跟踪文件，避免每轮发送都全仓扫描
+  private fun snapshotUntrackedFiles(basePath: String) {
+    val baseDir = File(basePath)
+    collectGitRelativePaths(baseDir, listOf("git", "ls-files", "--others", "--exclude-standard"))
+      .asSequence()
+      .map { File(baseDir, it) }
+      .filter(::shouldSnapshot)
+      .forEach(::snapshotFile)
+    log.info("Snapshotted ${snapshots.size} untracked files")
+  }
+
+  private fun shouldSnapshot(file: File): Boolean {
+    if (!file.isFile || file.length() >= 2_000_000) return false
+    val path = file.path.replace("\\", "/")
+    return !path.contains("/.idea/")
+      && !path.contains("/.git/")
+      && !path.contains("/node_modules/")
+      && !path.contains("/build/")
+      && !path.contains("/target/")
+      && !path.endsWith(".class")
+      && !path.endsWith(".jar")
+  }
+
+  private fun snapshotFile(file: File) {
+    try {
+      snapshots[file.absolutePath] = file.readText(Charsets.UTF_8)
+    } catch (_: Exception) {
+      // 跳过二进制文件等
+    }
   }
 
   // 记录 Codex 变更的文件
@@ -97,13 +134,23 @@ class FileChangeTracker(private val project: Project) {
     val basePath = project.basePath ?: return emptyList()
     val diffs = mutableListOf<FileDiff>()
 
-    // 如果 JSONL 事件中有记录变更文件，优先使用
-    val filesToCheck = if (changedFilePaths.isNotEmpty()) {
-      changedFilePaths
-    } else {
-      // 否则检测所有快照文件的变更
-      snapshots.keys.toList()
+    // 合并所有可能的变更文件来源
+    val filesToCheck = linkedSetOf<String>()
+
+    // 来源 1：JSONL 事件中记录的变更文件
+    filesToCheck.addAll(changedFilePaths)
+
+    // 来源 2：Git diff 检测到的变更文件
+    if (gitStashRef != null) {
+      filesToCheck.addAll(collectGitChangedFiles(basePath))
     }
+
+    // 来源 3：如果前两个来源都没找到，则兜底检查所有快照文件
+    if (filesToCheck.isEmpty()) {
+      filesToCheck.addAll(snapshots.keys)
+    }
+
+    log.info("Checking ${filesToCheck.size} files for changes (events: ${changedFilePaths.size}, snapshots: ${snapshots.size})")
 
     for (path in filesToCheck) {
       val file = File(path)
@@ -126,12 +173,76 @@ class FileChangeTracker(private val project: Project) {
       }
     }
 
+    log.info("Found ${diffs.size} changed files")
     return diffs
+  }
+
+  private fun collectGitChangedFiles(basePath: String): List<String> {
+    val baseDir = File(basePath)
+    val ref = gitStashRef ?: return emptyList()
+    val changed = linkedSetOf<String>()
+
+    fun addRelativePaths(command: List<String>) {
+      collectGitRelativePaths(baseDir, command).forEach { relative ->
+        changed.add(File(baseDir, relative).absolutePath)
+      }
+    }
+
+    addRelativePaths(listOf("git", "diff", "--name-only", ref, "--"))
+    addRelativePaths(listOf("git", "diff", "--name-only", "--cached", ref, "--"))
+    addRelativePaths(listOf("git", "ls-files", "--others", "--exclude-standard"))
+    addStatusPaths(baseDir, changed)
+
+    return changed.toList()
+  }
+
+  private fun collectGitRelativePaths(baseDir: File, command: List<String>): List<String> {
+    return try {
+      val process = ProcessBuilder(command)
+        .directory(baseDir)
+        .redirectErrorStream(false) // 不要混入 stderr，避免将警告信息当作文件名
+        .start()
+      val lines = process.inputStream.bufferedReader().readLines()
+      process.waitFor()
+      lines.asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toList()
+    } catch (e: Exception) {
+      log.warn("Git path collection failed for command: ${command.joinToString(" ")}", e)
+      emptyList()
+    }
+  }
+
+  private fun addStatusPaths(baseDir: File, changed: LinkedHashSet<String>) {
+    try {
+      val process = ProcessBuilder("git", "status", "--porcelain")
+        .directory(baseDir)
+        .redirectErrorStream(false) // 不要混入 stderr
+        .start()
+      val lines = process.inputStream.bufferedReader().readLines()
+      process.waitFor()
+
+      lines.asSequence()
+        .map { it.trim() }
+        .filter { it.length >= 4 }
+        .map { it.substring(3).trim() }
+        .filter { it.isNotEmpty() }
+        .forEach { relative ->
+          changed.add(File(baseDir, relative).absolutePath)
+        }
+    } catch (e: Exception) {
+      log.warn("Git status detection failed", e)
+    }
   }
 
   // 获取文件的原始内容
   private fun getOriginalContent(absolutePath: String, basePath: String): String? {
-    // 优先从 Git 获取
+    // 优先从内存快照获取（最快）
+    val snapshot = snapshots[absolutePath]
+    if (snapshot != null) return snapshot
+
+    // 如果内存快照没有，且有 Git stash ref，再尝试从 Git 获取
     val ref = gitStashRef
     if (ref != null) {
       try {
@@ -149,8 +260,7 @@ class FileChangeTracker(private val project: Project) {
       }
     }
 
-    // 从内存快照获取
-    return snapshots[absolutePath]
+    return null
   }
 
   // 回退单个文件
