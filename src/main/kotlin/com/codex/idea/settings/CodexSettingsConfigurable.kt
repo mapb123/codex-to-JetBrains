@@ -3,6 +3,7 @@ package com.codex.idea.settings
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.Configurable
+import com.intellij.openapi.options.ConfigurationException
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBTextField
@@ -71,7 +72,7 @@ class CodexSettingsConfigurable : Configurable {
     settings.cliPath = cliPathField.text
     settings.model = CodexSettings.normalizeModelSelection(selectedModel())
     settings.reasoningEffort = CodexSettings.normalizeReasoningSelection(selectedReasoning())
-    settings.timeoutSeconds = timeoutField.text.toIntOrNull() ?: 300
+    settings.timeoutSeconds = normalizedTimeoutSeconds()
   }
 
   override fun reset() {
@@ -94,5 +95,14 @@ class CodexSettingsConfigurable : Configurable {
 
   private fun selectedReasoning(): String {
     return reasoningField.selectedItem?.toString().orEmpty().trim()
+  }
+
+  private fun normalizedTimeoutSeconds(): Int {
+    val value = timeoutField.text.trim().toIntOrNull()
+      ?: throw ConfigurationException("超时时间必须是数字。")
+    if (value < 0) {
+      throw ConfigurationException("超时时间不能小于 0。")
+    }
+    return value
   }
 }

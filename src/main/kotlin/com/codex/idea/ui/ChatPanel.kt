@@ -10,6 +10,7 @@ import com.codex.idea.service.CodexProcessManager
 import com.codex.idea.service.CodexRuntimeLocator
 import com.codex.idea.settings.CodexSettings
 import com.intellij.icons.AllIcons
+import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.service
 import com.intellij.openapi.diagnostic.Logger
@@ -57,8 +58,10 @@ import javax.swing.KeyStroke
 import javax.swing.SwingUtilities
 import javax.swing.Timer
 import javax.swing.TransferHandler
+import javax.swing.event.DocumentEvent
+import javax.swing.event.DocumentListener
 
-class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
+class ChatPanel(private val project: Project) : JPanel(BorderLayout()), Disposable {
 
   private data class CodeReference(
     val relativePath: String,
@@ -122,6 +125,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
   @Volatile private var preparingSend = false
   @Volatile private var diffReviewRequestId = 0
   private var lastPresentedReviewSignature: String? = null
+  private val processEventListener: (CodexEvent) -> Unit = { event -> this.handleEvent(event) }
 
   init {
     background = pageBackground
@@ -148,6 +152,19 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
     inputArea.isOpaque = false
     inputArea.emptyText.text = "向 Codex 描述你的需求，或让它解释、修改、审查当前项目"
     configureInputBehavior()
+    inputArea.document.addDocumentListener(object : DocumentListener {
+      override fun insertUpdate(e: DocumentEvent?) {
+        this@ChatPanel.updateSendButtonState()
+      }
+
+      override fun removeUpdate(e: DocumentEvent?) {
+        this@ChatPanel.updateSendButtonState()
+      }
+
+      override fun changedUpdate(e: DocumentEvent?) {
+        this@ChatPanel.updateSendButtonState()
+      }
+    })
 
     modelCombo.isEditable = true
     modelCombo.maximumRowCount = 8
@@ -173,6 +190,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
     attachButton.addActionListener { chooseImages() }
     quoteFileButton.addActionListener { insertCurrentFileReference() }
     quoteSelectionButton.addActionListener { insertSelectionReference() }
+    this.updateSendButtonState()
 
     refreshReferencePanel()
     refreshAttachmentPanel()
@@ -182,6 +200,11 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
 
   override fun requestFocusInWindow(): Boolean {
     return inputArea.requestFocusInWindow()
+  }
+
+  override fun dispose() {
+    this.stopThinkingAnimation()
+    project.service<CodexProcessManager>().removeListener(processEventListener)
   }
 
   fun sendPrompt(prompt: String) {
@@ -358,6 +381,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
     remove.addActionListener {
       attachedImages.remove(file)
       refreshAttachmentPanel()
+      this.updateSendButtonState()
       footerStatusLabel.text = buildIdleFooterText()
     }
 
@@ -389,6 +413,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
     remove.addActionListener {
       codeReferences.remove(reference)
       refreshReferencePanel()
+      this.updateSendButtonState()
       footerStatusLabel.text = buildIdleFooterText()
     }
 
@@ -454,9 +479,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
   }
 
   private fun setupEventListener() {
-    project.service<CodexProcessManager>().addListener { event ->
-      handleEvent(event)
-    }
+    project.service<CodexProcessManager>().addListener(processEventListener)
   }
 
   private fun handleEvent(event: CodexEvent) {
@@ -580,8 +603,13 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
         )
         updateBusyState()
         if (!processManager.isRunning) {
-          setIdleHeaderStatus()
-          footerStatusLabel.text = buildIdleFooterText()
+          inputArea.text = text
+          attachedImages.addAll(images)
+          codeReferences.addAll(references)
+          this.refreshAttachmentPanel()
+          this.refreshReferencePanel()
+          this.setIdleHeaderStatus()
+          footerStatusLabel.text = this.buildIdleFooterText()
         }
       }
     }
@@ -686,6 +714,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
       codeReferences.add(reference)
     }
     refreshReferencePanel()
+    this.updateSendButtonState()
   }
 
   private fun configureInputBehavior() {
@@ -754,6 +783,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
 
     refreshAttachmentPanel()
     refreshReferencePanel()
+    this.updateSendButtonState()
     footerStatusLabel.text = buildPasteStatus(addedImages, addedReferences)
     return true
   }
@@ -767,6 +797,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
     }
     if (added > 0) {
       refreshAttachmentPanel()
+      this.updateSendButtonState()
     }
     return added
   }
@@ -875,7 +906,10 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
     } else {
       images.joinToString("\n") { "已附加图片：${displayPathFor(it)}" }
     }
-    return listOf(text, referenceSummary, imageSummary)
+    val visibleText = text.ifBlank {
+      if (images.isNotEmpty()) "请结合我附加的图片进行分析。" else ""
+    }
+    return listOf(visibleText, referenceSummary, imageSummary)
       .filter { it.isNotBlank() }
       .joinToString("\n\n")
   }
@@ -1221,6 +1255,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
     project.service<CodexProcessManager>().clearSession()
     inputArea.text = ""
     refreshRuntimeStatus(renderIdleState = true)
+    this.updateSendButtonState()
   }
 
   private fun scrollToBottom() {
@@ -1258,6 +1293,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
     val running = project.service<CodexProcessManager>().isRunning
     val busy = preparingSend || running
     sendButton.isEnabled = !busy
+      && (inputArea.text.isNotBlank() || attachedImages.isNotEmpty() || codeReferences.isNotEmpty())
     cancelButton.isVisible = running
     inputArea.isEditable = !busy
     modelCombo.isEnabled = !busy
@@ -1265,6 +1301,11 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
     attachButton.isEnabled = !busy
     quoteFileButton.isEnabled = !busy
     quoteSelectionButton.isEnabled = !busy
+  }
+
+  private fun updateSendButtonState() {
+    if (preparingSend || project.service<CodexProcessManager>().isRunning) return
+    sendButton.isEnabled = inputArea.text.isNotBlank() || attachedImages.isNotEmpty() || codeReferences.isNotEmpty()
   }
 
   private fun selectedModel(): String {

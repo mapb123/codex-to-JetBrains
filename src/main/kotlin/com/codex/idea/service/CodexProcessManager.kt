@@ -10,6 +10,7 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStreamReader
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -70,6 +71,7 @@ class CodexProcessManager(private val project: Project) {
 
     Thread({
       var turnCompletedReceived = false
+      val timedOut = AtomicBoolean(false)
       try {
         val process = startProcess(
           runtimeInfo = runtimeInfo,
@@ -94,6 +96,7 @@ class CodexProcessManager(private val project: Project) {
         }
         currentProcess.set(process)
         process.outputStream.close()
+        this.startTimeoutWatchdog(process, settings.timeoutSeconds, timedOut)
 
         val stderrThread = Thread({
           BufferedReader(InputStreamReader(process.errorStream)).use { reader ->
@@ -125,7 +128,7 @@ class CodexProcessManager(private val project: Project) {
         val exitCode = process.waitFor()
         log.info("Codex exited with code: $exitCode")
 
-        if (exitCode != 0 && running.get()) {
+        if (exitCode != 0 && running.get() && !timedOut.get()) {
           fireEvent(CodexEvent.Error("Codex 已退出，状态码为 $exitCode。"))
         }
 
@@ -153,8 +156,7 @@ class CodexProcessManager(private val project: Project) {
   fun cancel() {
     running.set(false)
     currentProcess.get()?.let { process ->
-      process.descendants().forEach { it.destroyForcibly() }
-      process.destroyForcibly()
+      this.destroyProcessTree(process)
     }
     currentProcess.set(null)
     fireEvent(CodexEvent.Error("用户已停止本次执行。"))
@@ -222,6 +224,37 @@ class CodexProcessManager(private val project: Project) {
     }
 
     return null
+  }
+
+  private fun startTimeoutWatchdog(
+    process: Process,
+    timeoutSeconds: Int,
+    timedOut: AtomicBoolean
+  ) {
+    if (timeoutSeconds <= 0) return
+
+    val timeoutThread = Thread({
+      try {
+        if (!process.waitFor(timeoutSeconds.toLong(), TimeUnit.SECONDS) && running.get()) {
+          timedOut.set(true)
+          running.set(false)
+          this.fireEvent(CodexEvent.Error("本次执行超过 ${timeoutSeconds} 秒，已自动停止。"))
+          this.destroyProcessTree(process)
+          this.fireEvent(CodexEvent.TurnCompleted(summary = null))
+        }
+      } catch (e: InterruptedException) {
+        Thread.currentThread().interrupt()
+      } catch (e: Exception) {
+        log.warn("Codex timeout watchdog failed", e)
+      }
+    }, "codex-timeout-watchdog")
+    timeoutThread.isDaemon = true
+    timeoutThread.start()
+  }
+
+  private fun destroyProcessTree(process: Process) {
+    process.descendants().forEach { it.destroyForcibly() }
+    process.destroyForcibly()
   }
 
   private fun fireEvent(event: CodexEvent) {
