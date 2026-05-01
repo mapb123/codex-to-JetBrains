@@ -50,7 +50,7 @@ class MessageBubble(private var message: ChatMessage) : JPanel(BorderLayout()) {
     )
     background = backgroundColor()
     alignmentX = LEFT_ALIGNMENT
-    maximumSize = Dimension(JBUI.scale(640), Int.MAX_VALUE)
+    maximumSize = Dimension(JBUI.scale(520), Int.MAX_VALUE)
 
     val header = JPanel(BorderLayout())
     header.isOpaque = false
@@ -67,7 +67,7 @@ class MessageBubble(private var message: ChatMessage) : JPanel(BorderLayout()) {
     contentArea.isEditable = false
     contentArea.isOpaque = false
     contentArea.lineWrap = true
-    contentArea.wrapStyleWord = true
+    contentArea.wrapStyleWord = false
     contentArea.border = JBUI.Borders.empty()
     contentArea.font = UIUtil.getLabelFont().deriveFont(contentFontStyle(), contentFontSize())
     contentArea.foreground = contentColor()

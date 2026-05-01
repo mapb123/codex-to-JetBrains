@@ -1,6 +1,8 @@
 package com.codex.idea.service
 
 import com.codex.idea.model.CodexEvent
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 
 // 将 JSONL 行解析为 CodexEvent
@@ -10,28 +12,28 @@ object CodexEventParser {
     if (line.isBlank()) return null
     return try {
       val json = JsonParser.parseString(line).asJsonObject
-      val type = json.get("type")?.asString
+      val type = json.stringValue("type")
       if (!type.isNullOrBlank()) {
         return parseTyped(json, type)
       }
-      val method = json.get("method")?.asString ?: return parseFlat(json)
-      val params = json.getAsJsonObject("params")
+      val method = json.stringValue("method") ?: return parseFlat(json)
+      val params = json.objectValue("params")
 
       when {
         method == "thread.started" || method == "thread/started" ->
           CodexEvent.ThreadStarted(
-            json.get("thread_id")?.asString ?: params?.get("thread_id")?.asString
+            json.stringValue("thread_id") ?: params?.stringValue("thread_id")
           )
 
         method == "turn.completed" || method == "turn/completed" ->
           CodexEvent.TurnCompleted(
-            summary = params?.get("summary")?.asString,
-            usage = parseUsage(params?.getAsJsonObject("usage"))
+            summary = params?.stringValue("summary"),
+            usage = parseUsage(params?.objectValue("usage"))
           )
 
         method == "error" ->
           CodexEvent.Error(
-            params?.get("message")?.asString ?: line
+            params?.stringValue("message") ?: line
           )
 
         method.startsWith("item") -> parseItem(params)
@@ -39,72 +41,71 @@ object CodexEventParser {
         else -> null
       }
     } catch (e: Exception) {
-      // 非 JSON 行视为纯文本消息
-      CodexEvent.AgentMessage(text = line, delta = true)
+      if (line.trimStart().startsWith("{")) null else CodexEvent.AgentMessage(text = line, delta = true)
     }
   }
 
-  private fun parseTyped(json: com.google.gson.JsonObject, type: String): CodexEvent? {
+  private fun parseTyped(json: JsonObject, type: String): CodexEvent? {
     return when (type) {
       "thread.started", "thread/started" -> CodexEvent.ThreadStarted(
-        json.get("thread_id")?.asString
+        json.stringValue("thread_id")
       )
 
       "turn.completed", "turn/completed" -> {
-        val summary = json.get("summary")?.asString
-          ?: json.getAsJsonObject("result")?.get("summary")?.asString
+        val summary = json.stringValue("summary")
+          ?: json.objectValue("result")?.stringValue("summary")
         CodexEvent.TurnCompleted(
           summary = summary,
-          usage = parseUsage(json.getAsJsonObject("usage"))
+          usage = parseUsage(json.objectValue("usage"))
         )
       }
 
       "error" -> {
-        val message = json.get("message")?.asString
-          ?: json.getAsJsonObject("error")?.get("message")?.asString
+        val message = json.stringValue("message")
+          ?: json.objectValue("error")?.stringValue("message")
           ?: lineToCompactJson(json)
         CodexEvent.Error(message)
       }
 
       "item.completed", "item.updated", "item.started" -> {
-        parseItemObject(json.getAsJsonObject("item"))
+        parseItemObject(json.objectValue("item"))
       }
 
       else -> parseFlat(json)
     }
   }
 
-  private fun parseItem(params: com.google.gson.JsonObject?): CodexEvent? {
+  private fun parseItem(params: JsonObject?): CodexEvent? {
     params ?: return null
-    val type = params.get("type")?.asString ?: return null
+    val type = params.stringValue("type") ?: return null
 
     return when (type) {
       "agentMessage", "agent_message", "message" -> {
-        val text = params.get("content")?.asString
-          ?: params.get("text")?.asString
+        val text = params.textContent("content")
+          ?: params.stringValue("text")
           ?: ""
-        val delta = params.has("delta") || params.get("streaming")?.asBoolean == true
+        val delta = params.has("delta") || params.booleanValue("streaming") == true
         CodexEvent.AgentMessage(text = text, delta = delta)
       }
 
       "file_change", "fileChange" -> {
-        val path = params.get("path")?.asString
-          ?: params.get("file")?.asString
+        val path = params.stringValue("path")
+          ?: params.stringValue("file")
           ?: ""
-        val status = params.get("status")?.asString ?: "completed"
+        val status = params.stringValue("status") ?: "completed"
         CodexEvent.FileChange(path = path, status = status)
       }
 
       "command_execution", "commandExecution", "shell" -> {
-        val cmd = params.get("command")?.asString
-          ?: params.get("cmd")?.asString
+        val cmd = params.stringValue("command")
+          ?: params.stringValue("cmd")
           ?: ""
-        val output = params.get("output")?.asString
-          ?: params.get("stdout")?.asString
+        val output = params.stringValue("output")
+          ?: params.stringValue("stdout")
           ?: ""
-        val exitCode = params.get("exitCode")?.asInt
-          ?: params.get("exit_code")?.asInt
-        val status = params.get("status")?.asString ?: "completed"
+        val exitCode = params.intValue("exitCode")
+          ?: params.intValue("exit_code")
+        val status = params.stringValue("status") ?: "completed"
         CodexEvent.CommandExecution(
           command = cmd,
           output = output,
@@ -117,41 +118,37 @@ object CodexEventParser {
     }
   }
 
-  private fun parseItemObject(item: com.google.gson.JsonObject?): CodexEvent? {
+  private fun parseItemObject(item: JsonObject?): CodexEvent? {
     item ?: return null
-    val itemType = item.get("type")?.asString ?: return null
+    val itemType = item.stringValue("type") ?: return null
 
     return when (itemType) {
       "agent_message", "agentMessage", "message" -> {
-        val text = item.get("text")?.asString
-          ?: item.get("content")?.asString
-          ?: item.getAsJsonArray("content")?.joinToString("\n") { element ->
-            val obj = element.asJsonObject
-            obj.get("text")?.asString ?: obj.toString()
-          }
+        val text = item.stringValue("text")
+          ?: item.textContent("content")
           ?: ""
         CodexEvent.AgentMessage(text = text, delta = false)
       }
 
       "command_execution", "commandExecution", "shell" -> {
         CodexEvent.CommandExecution(
-          command = item.get("command")?.asString
-            ?: item.get("cmd")?.asString
+          command = item.stringValue("command")
+            ?: item.stringValue("cmd")
             ?: "",
-          output = item.get("output")?.asString
-            ?: item.get("stdout")?.asString
+          output = item.stringValue("output")
+            ?: item.stringValue("stdout")
             ?: "",
-          exitCode = item.get("exit_code")?.asInt ?: item.get("exitCode")?.asInt,
-          status = item.get("status")?.asString ?: "completed"
+          exitCode = item.intValue("exit_code") ?: item.intValue("exitCode"),
+          status = item.stringValue("status") ?: "completed"
         )
       }
 
       "file_change", "fileChange" -> {
         CodexEvent.FileChange(
-          path = item.get("path")?.asString
-            ?: item.get("file")?.asString
+          path = item.stringValue("path")
+            ?: item.stringValue("file")
             ?: "",
-          status = item.get("status")?.asString ?: "completed"
+          status = item.stringValue("status") ?: "completed"
         )
       }
 
@@ -160,30 +157,86 @@ object CodexEventParser {
   }
 
   // 处理没有 method 字段的扁平 JSON 格式
-  private fun parseFlat(json: com.google.gson.JsonObject): CodexEvent? {
+  private fun parseFlat(json: JsonObject): CodexEvent? {
     if (json.has("message") || json.has("text") || json.has("content")) {
-      val text = json.get("message")?.asString
-        ?: json.get("text")?.asString
-        ?: json.get("content")?.asString
+      val text = json.stringValue("message")
+        ?: json.stringValue("text")
+        ?: json.textContent("content")
         ?: ""
       return CodexEvent.AgentMessage(text = text, delta = false)
     }
     if (json.has("error")) {
-      return CodexEvent.Error(json.get("error").asString)
+      return CodexEvent.Error(json.stringValue("error") ?: lineToCompactJson(json))
     }
     return null
   }
 
-  private fun lineToCompactJson(json: com.google.gson.JsonObject): String = json.toString()
+  private fun lineToCompactJson(json: JsonObject): String = json.toString()
 
-  private fun parseUsage(usage: com.google.gson.JsonObject?): CodexEvent.Usage? {
+  private fun parseUsage(usage: JsonObject?): CodexEvent.Usage? {
     usage ?: return null
     return CodexEvent.Usage(
-      inputTokens = usage.get("input_tokens")?.asInt ?: usage.get("inputTokens")?.asInt,
-      cachedInputTokens = usage.get("cached_input_tokens")?.asInt ?: usage.get("cachedInputTokens")?.asInt,
-      outputTokens = usage.get("output_tokens")?.asInt ?: usage.get("outputTokens")?.asInt,
-      reasoningOutputTokens = usage.get("reasoning_output_tokens")?.asInt
-        ?: usage.get("reasoningOutputTokens")?.asInt
+      inputTokens = usage.intValue("input_tokens") ?: usage.intValue("inputTokens"),
+      cachedInputTokens = usage.intValue("cached_input_tokens") ?: usage.intValue("cachedInputTokens"),
+      outputTokens = usage.intValue("output_tokens") ?: usage.intValue("outputTokens"),
+      reasoningOutputTokens = usage.intValue("reasoning_output_tokens")
+        ?: usage.intValue("reasoningOutputTokens")
     )
+  }
+
+  private fun JsonObject.element(name: String): JsonElement? {
+    val value = get(name) ?: return null
+    return if (value.isJsonNull) null else value
+  }
+
+  private fun JsonObject.stringValue(name: String): String? {
+    val value = element(name) ?: return null
+    return when {
+      value.isJsonPrimitive -> value.asJsonPrimitive.takeIf { it.isString || it.isNumber || it.isBoolean }?.asString
+      else -> null
+    }
+  }
+
+  private fun JsonObject.intValue(name: String): Int? {
+    val value = element(name) ?: return null
+    return runCatching {
+      when {
+        value.isJsonPrimitive && value.asJsonPrimitive.isNumber -> value.asInt
+        value.isJsonPrimitive && value.asJsonPrimitive.isString -> value.asString.toIntOrNull()
+        else -> null
+      }
+    }.getOrNull()
+  }
+
+  private fun JsonObject.booleanValue(name: String): Boolean? {
+    val value = element(name) ?: return null
+    return runCatching {
+      when {
+        value.isJsonPrimitive && value.asJsonPrimitive.isBoolean -> value.asBoolean
+        value.isJsonPrimitive && value.asJsonPrimitive.isString -> value.asString.toBooleanStrictOrNull()
+        else -> null
+      }
+    }.getOrNull()
+  }
+
+  private fun JsonObject.objectValue(name: String): JsonObject? {
+    val value = element(name) ?: return null
+    return if (value.isJsonObject) value.asJsonObject else null
+  }
+
+  private fun JsonObject.textContent(name: String): String? {
+    val value = element(name) ?: return null
+    return when {
+      value.isJsonPrimitive -> value.asString
+      value.isJsonArray -> value.asJsonArray.mapNotNull { item ->
+        when {
+          item.isJsonPrimitive -> item.asString
+          item.isJsonObject -> item.asJsonObject.stringValue("text")
+            ?: item.asJsonObject.stringValue("content")
+          else -> null
+        }
+      }.joinToString("\n").takeIf { it.isNotBlank() }
+      else -> null
+    }
   }
 }

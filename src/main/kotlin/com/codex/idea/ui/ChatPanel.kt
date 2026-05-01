@@ -482,13 +482,9 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
 
         is CodexEvent.CommandExecution -> {
           if (event.exitCode != null && event.exitCode != 0) {
-            addMessage(
-              ChatMessage(
-                Role.SYSTEM,
-                "⚠️ Codex 尝试在后台执行的修改命令失败了（退出码 ${event.exitCode}）。如果文件内容没有变化，这就是原因（因此也不会生成增删明细卡片）。",
-                type = MessageType.STATUS
-              )
-            )
+            val message = "后台命令失败，退出码 ${event.exitCode}"
+            setTransientHeaderStatus(message)
+            footerStatusLabel.text = message
           }
         }
 
@@ -1050,7 +1046,7 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
       BorderFactory.createLineBorder(reviewSummaryBorder, 1, true),
       JBUI.Borders.empty(12, 14)
     )
-    card.maximumSize = Dimension(JBUI.scale(640), JBUI.scale(360))
+    card.maximumSize = Dimension(JBUI.scale(560), JBUI.scale(240))
     card.alignmentX = LEFT_ALIGNMENT
 
     // 头部：总体统计
@@ -1129,12 +1125,15 @@ class ChatPanel(private val project: Project) : JPanel(BorderLayout()) {
       }
     })
 
+    val visibleRows = diffs.size.coerceIn(1, 4)
+    val listHeight = JBUI.scale(visibleRows * 30 + 8)
+
     val fileListScroll = JBScrollPane(fileListPanel)
     fileListScroll.border = BorderFactory.createEmptyBorder()
     fileListScroll.isOpaque = false
     fileListScroll.viewport.isOpaque = false
-    fileListScroll.preferredSize = Dimension(JBUI.scale(560), JBUI.scale(180))
-    fileListScroll.maximumSize = Dimension(Int.MAX_VALUE, JBUI.scale(180))
+    fileListScroll.preferredSize = Dimension(JBUI.scale(500), listHeight)
+    fileListScroll.maximumSize = Dimension(Int.MAX_VALUE, JBUI.scale(130))
 
     card.add(header, BorderLayout.NORTH)
     card.add(fileListScroll, BorderLayout.CENTER)
